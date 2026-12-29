@@ -1,13 +1,16 @@
-# EXPLOSIVE RUST — Discord-бот
+# EXPLOSIVE RUST — Discord-бот (Автосборка сервера + Логи + Тикеты + WebRCON)
 
-Официальный Discord-бот для Rust-сервера **EXPLOSIVE RUST (`x10 000 000 · Battlefield / Raid · No Limit`)** с прямой интеграцией через WebRCON.
+Официальный Discord-бот для Rust-сервера **EXPLOSIVE RUST (`x10 000 000 · Battlefield / Raid · No Limit`)**.
 
 ## Возможности
-- **Верификация игроков (`/verify`, `!verify EXP-XXXXXX`, кнопка в `#верификация`)** — привязывает Discord ↔ Steam, выдаёт роль `Verified`, зелёную галочку `✓` у ника в игре и бесплатный 4-местный супер-коптер `/mymini`.
-- **Живой статус сервера (`/status`, `/setup_status`)** — автообновляемая каждые 30 секунд карточка онлайна, FPS, энтити и IP-подключения + Rich Presence бота.
-- **Интерактивный каталог привилегий (`/ranks`, `/setup_ranks`)** — витрина всех 10 рангов `SPARK → NUKE` с выпадающим списком.
-- **Система репортов (`/report` + приём `[REPORT]` из игры)** — мгновенная пересылка жалоб в `#репорты` с кнопками `Кикнуть` и `Закрыть репорт`.
-- **Админ-панель** — `/players`, `/grant`, `/revoke`, `/say`, `/rcon`, `/wipe_announce` + аудит в `#админ-логи`.
+- **Автосборка всего Discord-сервера (`/setup_server`)** — за 10 секунд создаёт все категории, текстовые и голосовые каналы, роли (`Owner`, `High Staff`, `Staff`, `Creator`, 10 донат-рангов `SPARK..NUKE`, `Verified`), права доступа и автоматически публикует все интерактивные панели.
+- **Полный аудит Discord (`🛡・admin-logs`)** — вход/выход участников, удаление и редактирование сообщений, переходы по войсам, смена ников/ролей, муты/кики/баны, создание/удаление каналов и ролей, транскрипты закрытых тикетов.
+- **Логгер администрации (`📜・логгер-админов`)** — все действия Staff/High Staff в Discord (кики, баны, тайм-ауты, тикеты, `/grant`, `/revoke`, `/rcon`, рестарты) + события администрирования из Rust WebRCON.
+- **Тикет-система (`📩・поддержка`)** — жалобы на игроков, вопросы/баги, донат-вопросы с приватными каналами, кнопками `Взять тикет` / `Закрыть` и автосохранением `.txt` транскрипта.
+- **Система Creator & Staff** — подача заявок в `🎥・стать-креатором`, выплаты в `💰・заявка-на-выплату`, анкеты модераторов (`/apply_mod` или кнопка в `поддержка`) с кнопками `Одобрить` (автовыдача ролей `Creator`/`Staff` и обновление `📋・состав-модерации`) / `Отклонить` с причиной.
+- **Панель управления (`⚙・панель-бота`) и рестарт (`🔄・рестарт`)** — кнопки статуса, списка игроков, `/say`, `/grant`, RCON, `server.save`, `restart 60/300`, отмена рестарта.
+- **Верификация (`/verify`, `!verify EXP-XXXXXX`, кнопка)** — привязка Discord ↔ Steam, роль `Verified`, галочка `✓` в игре и бесплатный 4-местный `/mymini`.
+- **Живой статус (`🟢・статус`)** — автообновление онлайна, FPS и энтити каждые 30 секунд + Rich Presence.
 
 ## Быстрый запуск
 
@@ -22,13 +25,14 @@ cp .env.example .env
 ### 2. Настройка Discord-приложения
 1. Откройте https://discord.com/developers/applications → **New Application** → **Bot**:
    - Нажмите **Reset Token** и вставьте токен в `.env` (`DISCORD_TOKEN=...`).
-   - Включите оба тумблера в **Privileged Gateway Intents**:
-     - `SERVER MEMBERS INTENT`
-     - `MESSAGE CONTENT INTENT`
+   - Включите тумблеры в **Privileged Gateway Intents**:
+     - `SERVER MEMBERS INTENT` (обязательно)
+     - `MESSAGE CONTENT INTENT` (обязательно)
+     - `PRESENCE INTENT` (по желанию — если включили, поставьте `ENABLE_PRESENCE_INTENT=1` в `.env` для онлайн-точек в `состав-модерации`)
 2. Вкладка **OAuth2 → URL Generator**:
    - Scopes: `bot`, `applications.commands`
-   - Permissions: `Manage Roles`, `Send Messages`, `Embed Links`, `Attach Files`, `Read Message History`
-   - Пригласите бота на сервер и поднимите роль бота **выше** роли `Verified`.
+   - Permissions: **`Administrator`** (необходимо для `/setup_server`, создания ролей/каналов и просмотра Audit Log)
+   - Пригласите бота на сервер и поднимите роль бота в самый верх списка ролей.
 
 ### 3. Заполнение `.env`
 Укажите в `.env`:
@@ -36,18 +40,24 @@ cp .env.example .env
 - `GUILD_ID` — ID вашего Discord-сервера (для мгновенного появления slash-команд)
 - `RCON_HOST`, `RCON_PORT`, `RCON_PASSWORD` — данные WebRCON вашего Rust-сервера
 - `SERVER_CONNECT` — строка подключения (`client.connect IP:PORT`)
-- `REPORTS_CHANNEL_ID`, `ADMIN_LOG_CHANNEL_ID` — ID каналов для репортов и админ-логов
 
-### 4. Запуск
-- **Windows:** запустите `start_bot_windows.bat` или `python bot.py`
-- **Ubuntu 24.04 VPS (systemd):**
-  ```bash
-  sudo cp explosive-discord-bot.service /etc/systemd/system/
-  sudo systemctl daemon-reload
-  sudo systemctl enable --now explosive-discord-bot
-  ```
+*(ID каналов в `.env` заполнять **не нужно** — команда `/setup_server` создаст их сама и сохранит в `bot_data.db`!)*
 
-## Первичная настройка каналов (в Discord)
-- В `#верификация` выполните `/setup_verify` — постоянная панель привязки аккаунта.
-- В `#привилегии` выполните `/setup_ranks` — интерактивная витрина 10 привилегий.
-- В `#статус` выполните `/setup_status` — автообновляемый мониторинг сервера.
+### 4. Запуск и автосборка сервера
+1. Запустите бота (`python bot.py` или `start_bot_windows.bat` / `systemd`).
+2. На своём Discord-сервере введите:
+   ```
+   /setup_server wipe_existing:True create_rank_roles:True
+   ```
+   - `wipe_existing:True` — очистит стандартные пустые каналы и соберёт структуру с нуля.
+   - `wipe_existing:False` — аккуратно добавит недостающие категории/каналы и обновит права, не трогая существующие.
+3. Готово — все панели, тикеты, заявки, состав модерации и оба лог-канала (`admin-logs` и `логгер-админов`) заработают мгновенно!
+
+## Структура проекта
+- `bot.py` — точка входа, slash-команды, верификация, статус и WebRCON-хуки
+- `server_builder.py` — движок автосборки сервера `/setup_server`
+- `audit_logs.py` — полный Discord Audit Logger (`admin-logs` + `логгер-админов`)
+- `systems.py` — постоянные кнопки/модалки тикетов, заявок Creator/Выплаты/Staff, панель бота, рестарт, авто-ростер
+- `database.py` — SQLite-хранилище (`bot_data.db`)
+- `rcon_client.py` — асинхронный WebRCON-клиент
+- `ranks_data.py` — каталог всех 10 привилегий `SPARK → NUKE`
