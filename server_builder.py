@@ -268,6 +268,11 @@ async def _find_text_channel(
     return ch
 
 
+def _has_public_connect(server_connect: str) -> bool:
+    val = (server_connect or "").strip().lower()
+    return bool(val) and ("localhost" not in val) and ("127.0.0.1" not in val)
+
+
 async def deploy_all_panels(
     bot: commands.Bot,
     guild: discord.Guild,
@@ -275,7 +280,7 @@ async def deploy_all_panels(
     verify_view_factory,
     ranks_view_factory,
     logo_path: Optional[Path] = None,
-    server_connect: str = "client.connect localhost:28015",
+    server_connect: str = "",
     store_url: str = "https://explosiverust.gamestores.app",
 ) -> dict:
     """Устанавливает или обновляет ВСЕ 11 панелей и инфо-карточек одной операцией."""
@@ -318,15 +323,22 @@ async def deploy_all_panels(
         await _ensure_panel_message(ch_rules, "msg_rules", rules_embed, logo_path=logo_path)
         updated.append("Правила")
 
+    opened = _has_public_connect(server_connect)
+
     if ch_news:
+        connect_line = (
+            f"**Подключение в консоли F1:**\n```{server_connect}```\n"
+            if opened
+            else "**Статус:** Сервер ещё **не открыт** — скоро запуск! IP подключения появится здесь в день открытия.\n\n"
+        )
         news_embed = discord.Embed(
             title="EXPLOSIVE RUST · x10 000 000 BATTLEFIELD",
             description=(
                 "Добро пожаловать на официальный Discord-сервер **EXPLOSIVE RUST**!\n\n"
-                f"**Подключение в консоли F1:**\n```{server_connect}```\n"
+                f"{connect_line}"
                 f"• Бесплатный 4-местный `/mymini` и `✓` у ника → {ch_verify.mention if ch_verify else '`верификация`'}\n"
                 f"• Все 10 привилегий `SPARK → NUKE` → {ch_ranks.mention if ch_ranks else '`привилегии`'}\n"
-                f"• Живой онлайн и статус сервера → {ch_status.mention if ch_status else '`статус`'}\n"
+                f"• Статус сервера → {ch_status.mention if ch_status else '`статус`'}\n"
                 f"• Поддержка, жалобы и заявки в Staff → {ch_support.mention if ch_support else '`поддержка`'}\n"
                 f"• Партнёрка для ютуберов/тиктокеров → {ch_become_creator.mention if ch_become_creator else '`стать-креатором`'}"
             ),
@@ -336,13 +348,18 @@ async def deploy_all_panels(
         updated.append("Новости")
 
     if ch_verify and verify_view_factory:
+        step1 = (
+            f"1. Зайдите на сервер: `{server_connect}`\n"
+            if opened
+            else "1. **Сервер ещё не открыт** — привязка станет доступна сразу после открытия сервера\n"
+        )
         verify_embed = discord.Embed(
             title="Верификация аккаунта · Бесплатный /mymini + ✓",
             description=(
                 "Привяжите игровой аккаунт Rust к Discord, чтобы получить зелёную галочку `✓` возле ника в чате "
                 "и бесплатный **4-местный супер-коптер `/mymini`**.\n\n"
                 "**Как привязать:**\n"
-                f"1. Зайдите на сервер: `{server_connect}`\n"
+                f"{step1}"
                 "2. Введите `/verify` или откройте `/menu` → `Награды` и скопируйте код `EXP-XXXXXX`\n"
                 "3. Нажмите кнопку ниже и вставьте код (или напишите `!verify EXP-XXXXXX`)"
             ),
@@ -465,7 +482,7 @@ async def build_full_server(
     verify_view_factory=None,
     ranks_view_factory=None,
     logo_path: Optional[Path] = None,
-    server_connect: str = "client.connect localhost:28015",
+    server_connect: str = "",
     store_url: str = "https://explosiverust.gamestores.app",
 ) -> dict:
     """Создаёт/обновляет роли, все категории и каналы, права доступа и интерактивные панели."""

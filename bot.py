@@ -71,8 +71,13 @@ RCON_HOST = os.getenv("RCON_HOST", "").strip()
 RCON_PORT = int(os.getenv("RCON_PORT", "28016") or "28016")
 RCON_PASSWORD = os.getenv("RCON_PASSWORD", "").strip()
 
-SERVER_CONNECT = os.getenv("SERVER_CONNECT", "client.connect localhost:28015").strip()
+SERVER_CONNECT = os.getenv("SERVER_CONNECT", "").strip()
 STORE_URL = os.getenv("STORE_URL", "https://explosiverust.gamestores.app").strip()
+
+
+def has_public_connect(connect_str: str = "") -> bool:
+    val = (connect_str or SERVER_CONNECT).strip().lower()
+    return bool(val) and ("localhost" not in val) and ("127.0.0.1" not in val)
 VERIFY_ROLE_NAME = os.getenv("VERIFY_ROLE_NAME", "Verified").strip()
 ADMIN_ROLE_NAME = os.getenv("ADMIN_ROLE_NAME", "Admin").strip()
 
@@ -106,6 +111,9 @@ async def process_verify_code(
     guild: Optional[discord.Guild],
     raw_code: str,
 ) -> tuple[bool, str]:
+    if not rcon.enabled:
+        return False, "Сервер ещё **не открыт** — привязка аккаунта и выдача `/mymini` заработают сразу после открытия!"
+
     code = raw_code.strip().upper().replace("!VERIFY", "").replace("/VERIFY", "").strip()
     if not re.fullmatch(r"EXP-\d{6}", code):
         return False, "Неверный формат кода. Пример: `EXP-123456` (получите в игре командой `/verify` или в `/menu` -> `Награды`)."
@@ -291,7 +299,21 @@ def build_rank_embed(rank: dict) -> discord.Embed:
 
 
 def build_status_embed(info: Optional[dict]) -> discord.Embed:
+    opened = has_public_connect(SERVER_CONNECT)
     if not info:
+        if not opened:
+            embed = discord.Embed(
+                title="EXPLOSIVE RUST · Статус сервера",
+                description="Сервер ещё **не открыт** — идёт финальная подготовка к запуску.\nСледите за анонсом открытия в новостях!",
+                color=COLOR_CRIMSON,
+                timestamp=datetime.now(timezone.utc),
+            )
+            embed.add_field(name="Статус", value="Скоро открытие", inline=True)
+            embed.add_field(name="Формат", value="x10 000 000 · Battlefield / Raid · No Limit", inline=True)
+            embed.add_field(name="Подключение", value="Сервер ещё не открыт (IP появится в день запуска)", inline=False)
+            embed.set_footer(text="EXPLOSIVE RUST · Сервер ещё не открыт")
+            return embed
+
         embed = discord.Embed(
             title="EXPLOSIVE RUST · Статус сервера",
             description="Сервер сейчас **оффлайн** или перезагружается.",
@@ -315,10 +337,13 @@ def build_status_embed(info: Optional[dict]) -> discord.Embed:
         color=COLOR_CRIMSON,
         timestamp=datetime.now(timezone.utc),
     )
-    embed.add_field(name="Статус", value="Онлайн", inline=True)
+    embed.add_field(name="Статус", value="Онлайн" if opened else "Закрытый тест", inline=True)
     embed.add_field(name="Игроки", value=f"**{players} / {max_players}** (вход: {joining}, очередь: {queued})", inline=True)
     embed.add_field(name="Производительность", value=f"`{fps} FPS` · `{entities:,}` энтити", inline=True)
-    embed.add_field(name="Подключение в консоли F1", value=f"```{SERVER_CONNECT}```", inline=False)
+    if opened:
+        embed.add_field(name="Подключение в консоли F1", value=f"```{SERVER_CONNECT}```", inline=False)
+    else:
+        embed.add_field(name="Подключение", value="Сервер ещё не открыт (IP появится в день запуска)", inline=False)
     embed.set_footer(text="Обновляется автоматически каждые 30 сек · EXPLOSIVE RUST")
     return embed
 
@@ -455,10 +480,10 @@ async def status_loop() -> None:
             name=f"EXPLOSIVE x10M · {players}/{max_p}",
         )
         await bot.change_presence(status=discord.Status.online, activity=activity)
-    elif not rcon.enabled:
+    elif not rcon.enabled or not has_public_connect(SERVER_CONNECT):
         await bot.change_presence(
             status=discord.Status.online,
-            activity=discord.Activity(type=discord.ActivityType.watching, name="EXPLOSIVE RUST · x10 000 000"),
+            activity=discord.Activity(type=discord.ActivityType.watching, name="EXPLOSIVE RUST · Скоро открытие"),
         )
     else:
         await bot.change_presence(
@@ -922,9 +947,14 @@ async def slash_rcon(interaction: discord.Interaction, command: str) -> None:
 @admin_only()
 async def slash_wipe_announce(interaction: discord.Interaction, title: str, notes: str) -> None:
     ch = get_configured_channel(bot, "ch_news", 0) or interaction.channel
+    connect_block = (
+        f"\n\n**Подключение (F1):**\n```{SERVER_CONNECT}```"
+        if has_public_connect(SERVER_CONNECT)
+        else "\n\n**Подключение:** Сервер ещё не открыт — IP появится в день запуска."
+    )
     embed = discord.Embed(
         title=f"EXPLOSIVE RUST · {title}",
-        description=f"{notes}\n\n**Подключение (F1):**\n```{SERVER_CONNECT}```",
+        description=f"{notes}{connect_block}",
         color=COLOR_CRIMSON,
         timestamp=datetime.now(timezone.utc),
     )

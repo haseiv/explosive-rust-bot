@@ -21,7 +21,7 @@
    - `DISCORD_TOKEN` — токен бота из Discord Developer Portal
    - `GUILD_ID` — ID вашего Discord-сервера *(необязательно: бот сам синхронизирует slash-команды при старте!)*
    - `RCON_HOST`, `RCON_PORT`, `RCON_PASSWORD` — укажете, когда Rust-сервер будет на публичном VPS *(пока не заданы, бот работает в чистом автономном режиме без ошибок в консоли)*
-   - `SERVER_CONNECT` — `client.connect IP:PORT`
+   - `SERVER_CONNECT` — оставьте пустым, пока сервер не открыт (бот везде напишет «Сервер ещё не открыт»); перед запуском укажите `client.connect IP:PORT`
 4. Нажмите **Deploy / Start** и на своём Discord-сервере выполните **одну команду `/setup`**:
    - `/setup` (или `!setup`) — соберёт сервер и сразу расставит все 11 панелей (не удаляя существующие каналы).
    - `/setup mode:С нуля...` (или `!setup wipe`) — очистит старые каналы и соберёт весь сервер + все панели с нуля.
@@ -55,7 +55,7 @@ cp .env.example .env
 - `DISCORD_TOKEN` — токен бота
 - `GUILD_ID` — ID вашего Discord-сервера (для мгновенного появления slash-команд)
 - `RCON_HOST`, `RCON_PORT`, `RCON_PASSWORD` — данные WebRCON вашего Rust-сервера
-- `SERVER_CONNECT` — строка подключения (`client.connect IP:PORT`)
+- `SERVER_CONNECT` — оставьте пустым до открытия сервера; в день старта укажите `client.connect IP:PORT`
 
 *(ID каналов в `.env` заполнять **не нужно** — команда `/setup` создаст их сама и сохранит в `bot_data.db`!)*
 
