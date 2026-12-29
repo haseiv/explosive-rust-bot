@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Автосборка Discord-сервера EXPLOSIVE RUST по шаблону (категории, каналы, роли,
-права доступа, интерактивные панели, тикеты, заявки и все логгеры) одной командой /setup_server.
+права доступа, интерактивные панели, тикеты, заявки и все логгеры) одной командой /setup.
 """
 
 import asyncio
@@ -66,7 +66,7 @@ async def _ensure_role(
             "colour": discord.Colour(color_hex),
             "hoist": hoist,
             "mentionable": mentionable,
-            "reason": "EXPLOSIVE RUST /setup_server",
+            "reason": "EXPLOSIVE RUST /setup",
         }
         if permissions is not None:
             kwargs["permissions"] = permissions
@@ -77,7 +77,7 @@ async def _ensure_role(
             edit_kwargs = {"colour": discord.Colour(color_hex), "hoist": hoist}
             if permissions is not None and not role.managed:
                 edit_kwargs["permissions"] = permissions
-            await role.edit(**edit_kwargs, reason="EXPLOSIVE RUST /setup_server sync")
+            await role.edit(**edit_kwargs, reason="EXPLOSIVE RUST /setup sync")
         except discord.HTTPException:
             pass
 
@@ -99,10 +99,10 @@ async def _ensure_category(
             guild.categories,
         )
     if cat is None:
-        cat = await guild.create_category(name=name, overwrites=overwrites, reason="EXPLOSIVE RUST /setup_server")
+        cat = await guild.create_category(name=name, overwrites=overwrites, reason="EXPLOSIVE RUST /setup")
         await asyncio.sleep(0.25)
     else:
-        await cat.edit(name=name, overwrites=overwrites, reason="EXPLOSIVE RUST /setup_server sync")
+        await cat.edit(name=name, overwrites=overwrites, reason="EXPLOSIVE RUST /setup sync")
     set_state(state_key, cat.id)
     return cat
 
@@ -137,7 +137,7 @@ async def _ensure_text_channel(
                 topic=topic or None,
                 slowmode_delay=slowmode,
                 news=want_news,
-                reason="EXPLOSIVE RUST /setup_server",
+                reason="EXPLOSIVE RUST /setup",
             )
         except discord.HTTPException:
             ch = await guild.create_text_channel(
@@ -146,7 +146,7 @@ async def _ensure_text_channel(
                 overwrites=overwrites,
                 topic=topic or None,
                 slowmode_delay=slowmode,
-                reason="EXPLOSIVE RUST /setup_server",
+                reason="EXPLOSIVE RUST /setup",
             )
         await asyncio.sleep(0.25)
     else:
@@ -157,7 +157,7 @@ async def _ensure_text_channel(
                 overwrites=overwrites,
                 topic=topic or None,
                 slowmode_delay=slowmode,
-                reason="EXPLOSIVE RUST /setup_server sync",
+                reason="EXPLOSIVE RUST /setup sync",
             )
         except discord.HTTPException:
             pass
@@ -191,21 +191,21 @@ async def _ensure_voice_channel(
                     name=name,
                     category=category,
                     overwrites=overwrites,
-                    reason="EXPLOSIVE RUST /setup_server",
+                    reason="EXPLOSIVE RUST /setup",
                 )
             except discord.HTTPException:
                 ch = await guild.create_voice_channel(
                     name=name,
                     category=category,
                     overwrites=overwrites,
-                    reason="EXPLOSIVE RUST /setup_server",
+                    reason="EXPLOSIVE RUST /setup",
                 )
         else:
             ch = await guild.create_voice_channel(
                 name=name,
                 category=category,
                 overwrites=overwrites,
-                reason="EXPLOSIVE RUST /setup_server",
+                reason="EXPLOSIVE RUST /setup",
             )
         await asyncio.sleep(0.25)
     else:
@@ -214,7 +214,7 @@ async def _ensure_voice_channel(
                 name=name,
                 category=category,
                 overwrites=overwrites,
-                reason="EXPLOSIVE RUST /setup_server sync",
+                reason="EXPLOSIVE RUST /setup sync",
             )
         except discord.HTTPException:
             pass
@@ -248,6 +248,211 @@ async def _ensure_panel_message(
     msg = await channel.send(embed=embed, view=view, files=files)
     set_state(msg_state_key, msg.id)
     return msg
+
+
+async def _find_text_channel(
+    guild: discord.Guild,
+    state_key: str,
+    fallback_name: str,
+) -> Optional[discord.TextChannel]:
+    saved_id = get_int_state(state_key, 0)
+    ch = guild.get_channel(saved_id) if saved_id else None
+    if not isinstance(ch, discord.TextChannel):
+        target_norm = _norm(fallback_name)
+        ch = discord.utils.find(
+            lambda c: isinstance(c, discord.TextChannel) and _norm(c.name) == target_norm,
+            guild.text_channels,
+        )
+        if ch:
+            set_state(state_key, ch.id)
+    return ch
+
+
+async def deploy_all_panels(
+    bot: commands.Bot,
+    guild: discord.Guild,
+    *,
+    verify_view_factory,
+    ranks_view_factory,
+    logo_path: Optional[Path] = None,
+    server_connect: str = "client.connect localhost:28015",
+    store_url: str = "https://explosiverust.gamestores.app",
+) -> dict:
+    """Устанавливает или обновляет ВСЕ 11 панелей и инфо-карточек одной операцией."""
+    ch_rules = await _find_text_channel(guild, "ch_rules", "📜・правила")
+    ch_news = await _find_text_channel(guild, "ch_news", "📢・новости")
+    ch_verify = await _find_text_channel(guild, "ch_verify", "✅・верификация")
+    ch_ranks = await _find_text_channel(guild, "ch_ranks", "💎・привилегии")
+    ch_status = await _find_text_channel(guild, "ch_status", "🟢・статус")
+    ch_support = await _find_text_channel(guild, "ch_support", "📩・поддержка")
+    ch_reports = await _find_text_channel(guild, "ch_reports", "🚨・репорты-игры")
+    ch_become_creator = await _find_text_channel(guild, "ch_become_creator", "🎥・стать-креатором")
+    ch_payout_req = await _find_text_channel(guild, "ch_payout_req", "💰・заявка-на-выплату")
+    ch_bot_panel = await _find_text_channel(guild, "ch_bot_panel", "⚙・панель-бота")
+    ch_admin_logs = await _find_text_channel(guild, "ch_admin_logs", "🛡・admin-logs")
+    ch_restart = await _find_text_channel(guild, "ch_restart", "🔄・рестарт")
+    ch_staff_logger = await _find_text_channel(guild, "ch_staff_logger", "📜・логгер-админов")
+    ch_staff_roster = await _find_text_channel(guild, "ch_staff_roster", "📋・состав-модерации")
+
+    updated: list[str] = []
+
+    if ch_rules:
+        sup_ref = ch_support.mention if ch_support else "`поддержка`"
+        ver_ref = ch_verify.mention if ch_verify else "`верификация`"
+        rules_embed = discord.Embed(
+            title="EXPLOSIVE RUST · Правила сервера и Discord",
+            description=(
+                "**1. Игровой сервер (x10 000 000 · No Limit)**\n"
+                "• **1.1** Запрещены любые читы, макросы, софт и эксплойты багов карты/текстур — перманентный бан.\n"
+                "• **1.2** Игра с читером в команде или помощь читеру — бан всей тимы.\n"
+                "• **1.3** Лимита на размер клана нет (**No Limit**), рейды и PvP 24/7.\n"
+                "• **1.4** Запрещена реклама сторонних проектов, продажа вещей за реал и спам в чате.\n\n"
+                "**2. Discord-сервер**\n"
+                "• **2.1** Уважайте участников и администрацию, без докса, угроз и NSFW.\n"
+                f"• **2.2** Для жалоб, багов и вопросов по донату открывайте тикет в {sup_ref}.\n"
+                f"• **2.3** Привяжите аккаунт в {ver_ref}, чтобы получить галочку `✓` и бесплатный `/mymini`."
+            ),
+            color=COLOR_CRIMSON,
+        )
+        rules_embed.set_footer(text="Незнание правил не освобождает от ответственности · EXPLOSIVE RUST")
+        await _ensure_panel_message(ch_rules, "msg_rules", rules_embed, logo_path=logo_path)
+        updated.append("Правила")
+
+    if ch_news:
+        news_embed = discord.Embed(
+            title="EXPLOSIVE RUST · x10 000 000 BATTLEFIELD",
+            description=(
+                "Добро пожаловать на официальный Discord-сервер **EXPLOSIVE RUST**!\n\n"
+                f"**Подключение в консоли F1:**\n```{server_connect}```\n"
+                f"• Бесплатный 4-местный `/mymini` и `✓` у ника → {ch_verify.mention if ch_verify else '`верификация`'}\n"
+                f"• Все 10 привилегий `SPARK → NUKE` → {ch_ranks.mention if ch_ranks else '`привилегии`'}\n"
+                f"• Живой онлайн и статус сервера → {ch_status.mention if ch_status else '`статус`'}\n"
+                f"• Поддержка, жалобы и заявки в Staff → {ch_support.mention if ch_support else '`поддержка`'}\n"
+                f"• Партнёрка для ютуберов/тиктокеров → {ch_become_creator.mention if ch_become_creator else '`стать-креатором`'}"
+            ),
+            color=COLOR_CRIMSON,
+        )
+        await _ensure_panel_message(ch_news, "msg_news_welcome", news_embed, logo_path=logo_path)
+        updated.append("Новости")
+
+    if ch_verify and verify_view_factory:
+        verify_embed = discord.Embed(
+            title="Верификация аккаунта · Бесплатный /mymini + ✓",
+            description=(
+                "Привяжите игровой аккаунт Rust к Discord, чтобы получить зелёную галочку `✓` возле ника в чате "
+                "и бесплатный **4-местный супер-коптер `/mymini`**.\n\n"
+                "**Как привязать:**\n"
+                f"1. Зайдите на сервер: `{server_connect}`\n"
+                "2. Введите `/verify` или откройте `/menu` → `Награды` и скопируйте код `EXP-XXXXXX`\n"
+                "3. Нажмите кнопку ниже и вставьте код (или напишите `!verify EXP-XXXXXX`)"
+            ),
+            color=COLOR_CRIMSON,
+        )
+        await _ensure_panel_message(
+            ch_verify, "msg_verify_panel", verify_embed, view=verify_view_factory(), logo_path=logo_path
+        )
+        updated.append("Верификация")
+
+    if ch_ranks and ranks_view_factory:
+        ranks_embed = discord.Embed(
+            title="EXPLOSIVE RUST · Привилегии сервера (SPARK → NUKE)",
+            description="Выберите ранг в выпадающем списке ниже, чтобы посмотреть все команды, лимиты, рюкзаки, киты и транспорт.",
+            color=COLOR_CRIMSON,
+        )
+        for idx, r in enumerate(RANKS, start=1):
+            ranks_embed.add_field(name=f"{idx:02d}. {r['name']} — {r['price']}", value=r["summary"], inline=True)
+        await _ensure_panel_message(
+            ch_ranks, "msg_ranks_panel", ranks_embed, view=ranks_view_factory(), logo_path=logo_path
+        )
+        updated.append("Привилегии")
+
+    if ch_status:
+        info = await bot.rcon.get_server_info()
+        status_embed = bot.build_status_embed(info)
+        status_msg = await _ensure_panel_message(ch_status, "status_message_id", status_embed)
+        set_state("status_channel_id", ch_status.id)
+        set_state("status_message_id", status_msg.id)
+        updated.append("Статус")
+
+    if ch_support:
+        support_embed = discord.Embed(
+            title="Поддержка · Жалобы · Заявки в Staff",
+            description=(
+                "Выберите нужную кнопку ниже — бот создаст **приватный тикет**, который видят только вы и модерация:\n\n"
+                "• **Жалоба на игрока** — читы, багоюз, нарушения правил\n"
+                "• **Вопрос / Баг** — технические проблемы на сервере\n"
+                "• **Покупка / Донат** — вопросы по привилегиям и магазину\n"
+                "• **Заявка в Staff** — анкета на должность модератора"
+            ),
+            color=COLOR_CRIMSON,
+        )
+        support_embed.set_footer(text="Все закрытые тикеты автоматически сохраняются с транскриптом")
+        await _ensure_panel_message(
+            ch_support, "msg_support_panel", support_embed, view=SupportTicketPanelView(), logo_path=logo_path
+        )
+        updated.append("Тикеты / Поддержка")
+
+    if ch_become_creator:
+        creator_embed = discord.Embed(
+            title="Стать Creator (YouTube / TikTok / Twitch)",
+            description=(
+                "Снимаете ролики, шортсы или стримы по Rust? Получите роль **Creator**, бесплатную привилегию на сервере и выплаты за просмотры!\n\n"
+                "Нажмите кнопку ниже и заполните короткую анкету — заявка сразу попадёт к High Staff."
+            ),
+            color=COLOR_CRIMSON,
+        )
+        await _ensure_panel_message(
+            ch_become_creator, "msg_creator_panel", creator_embed, view=CreatorApplyPanelView(), logo_path=logo_path
+        )
+        updated.append("Стать Creator")
+
+    if ch_payout_req:
+        payout_embed = discord.Embed(
+            title="Заявка на выплату · Creator Program",
+            description=(
+                "Опубликовали ролик или провели стрим по **EXPLOSIVE RUST**?\n"
+                "Нажмите кнопку ниже, укажите ссылку, просмотры и реквизиты — High Staff проверит и отметит выплату."
+            ),
+            color=COLOR_GREEN,
+        )
+        await _ensure_panel_message(ch_payout_req, "msg_payout_panel", payout_embed, view=PayoutApplyPanelView())
+        updated.append("Выплаты Creator")
+
+    if ch_bot_panel:
+        logs_line = " · ".join(
+            ch.mention for ch in (ch_admin_logs, ch_staff_logger, ch_reports) if ch is not None
+        ) or "не настроены"
+        panel_embed = discord.Embed(
+            title="Панель управления EXPLOSIVE RUST Bot",
+            description=(
+                "Быстрое управление игровым сервером и Discord прямо из этого канала (доступно только **High Staff / Owner**):\n"
+                "• Просмотр статуса и списка игроков онлайн\n"
+                "• Отправка объявлений `/say`, выдача рангов `/grant`, произвольный RCON\n"
+                "• Обновление списка `состав-модерации`\n\n"
+                f"**Активные лог-каналы:** {logs_line}"
+            ),
+            color=COLOR_CRIMSON,
+        )
+        await _ensure_panel_message(ch_bot_panel, "msg_bot_panel", panel_embed, view=BotControlPanelView())
+        updated.append("Панель бота")
+
+    if ch_restart:
+        restart_embed = discord.Embed(
+            title="Управление рестартом Rust-сервера",
+            description=(
+                "Используйте кнопки ниже для безопасного сохранения мира и перезапуска сервера через WebRCON.\n"
+                "Каждое нажатие автоматически фиксируется в `admin-logs` и `логгер-админов`."
+            ),
+            color=COLOR_CRIMSON,
+        )
+        await _ensure_panel_message(ch_restart, "msg_restart_panel", restart_embed, view=RestartPanelView())
+        updated.append("Панель рестарта")
+
+    if ch_staff_roster:
+        await update_staff_roster(bot, guild)
+        updated.append("Состав модерации")
+
+    return {"count": len(updated), "panels": updated}
 
 
 async def build_full_server(
@@ -404,9 +609,7 @@ async def build_full_server(
             staff_role: discord.PermissionOverwrite(view_channel=True, connect=True, speak=True),
         }
 
-        # =====================================================================
         # КАТЕГОРИЯ 1: Информация & Обновления
-        # =====================================================================
         cat_info = await _ensure_category(guild, "cat_info", "Информация & Обновления", ow_public_readonly)
         created_ids.add(cat_info.id)
 
@@ -418,9 +621,7 @@ async def build_full_server(
         ch_status = await _ensure_text_channel(guild, "ch_status", "🟢・статус", cat_info, ow_public_readonly)
         created_ids.update([ch_rules.id, ch_news.id, ch_changelog.id, ch_verify.id, ch_ranks.id, ch_status.id])
 
-        # =====================================================================
         # КАТЕГОРИЯ 2: Каналы
-        # =====================================================================
         cat_channels = await _ensure_category(guild, "cat_channels", "Каналы", ow_public_chat)
         created_ids.add(cat_channels.id)
 
@@ -436,9 +637,7 @@ async def build_full_server(
         vc_3 = await _ensure_voice_channel(guild, "vc_3", "🎧・voice 3", cat_channels, ow_public_voice)
         created_ids.update([ch_chat.id, ch_lfg_mate.id, ch_lfg_clan.id, vc_1.id, vc_2.id, vc_3.id])
 
-        # =====================================================================
         # КАТЕГОРИЯ 3: REPORTS
-        # =====================================================================
         cat_reports = await _ensure_category(guild, "cat_reports", "REPORTS", ow_public_readonly)
         created_ids.add(cat_reports.id)
 
@@ -453,9 +652,7 @@ async def build_full_server(
         )
         created_ids.update([ch_support.id, ch_reports.id])
 
-        # =====================================================================
         # КАТЕГОРИЯ 4: Creator
-        # =====================================================================
         cat_creator = await _ensure_category(guild, "cat_creator", "Creator", ow_public_readonly)
         created_ids.add(cat_creator.id)
 
@@ -473,9 +670,7 @@ async def build_full_server(
         )
         created_ids.update([ch_become_creator.id, ch_payout_req.id, ch_payout_adm.id, ch_media_apps.id])
 
-        # =====================================================================
         # КАТЕГОРИЯ 5: High Staff
-        # =====================================================================
         cat_high = await _ensure_category(guild, "cat_high_staff", "High Staff", ow_high_staff_only)
         created_ids.add(cat_high.id)
 
@@ -487,9 +682,7 @@ async def build_full_server(
         vc_adm_2 = await _ensure_voice_channel(guild, "vc_adm_2", "🎧・админский 2", cat_high, ow_high_staff_voice)
         created_ids.update([ch_flood.id, ch_bot_panel.id, ch_admin_logs.id, ch_restart.id, vc_adm_1.id, vc_adm_2.id])
 
-        # =====================================================================
         # КАТЕГОРИЯ 6: Staff
-        # =====================================================================
         cat_staff = await _ensure_category(guild, "cat_staff", "Staff", ow_staff_all)
         created_ids.add(cat_staff.id)
 
@@ -509,152 +702,18 @@ async def build_full_server(
             [ch_mod_apps.id, ch_staff_news.id, ch_staff_chat.id, ch_staff_roster.id, ch_staff_logger.id, vc_staff_meet.id]
         )
 
-        # =====================================================================
-        # АВТОПУБЛИКАЦИЯ ВСЕХ ПАНЕЛЕЙ И ИНФО-КАРТОЧЕК
-        # =====================================================================
-        # 1. Правила
-        rules_embed = discord.Embed(
-            title="EXPLOSIVE RUST · Правила сервера и Discord",
-            description=(
-                "**1. Игровой сервер (x10 000 000 · No Limit)**\n"
-                "• **1.1** Запрещены любые читы, макросы, софт и эксплойты багов карты/текстур — перманентный бан.\n"
-                "• **1.2** Игра с читером в команде или помощь читеру — бан всей тимы.\n"
-                "• **1.3** Лимита на размер клана нет (**No Limit**), рейды и PvP 24/7.\n"
-                "• **1.4** Запрещена реклама сторонних проектов, продажа вещей за реал и спам в чате.\n\n"
-                "**2. Discord-сервер**\n"
-                "• **2.1** Уважайте участников и администрацию, без докса, угроз и NSFW.\n"
-                "• **2.2** Для жалоб, багов и вопросов по донату открывайте тикет в " + ch_support.mention + ".\n"
-                "• **2.3** Привяжите аккаунт в " + ch_verify.mention + ", чтобы получить галочку `✓` и бесплатный `/mymini`."
-            ),
-            color=COLOR_CRIMSON,
-        )
-        rules_embed.set_footer(text="Незнание правил не освобождает от ответственности · EXPLOSIVE RUST")
-        await _ensure_panel_message(ch_rules, "msg_rules", rules_embed, logo_path=logo_path)
-
-        # 2. Новости (приветственный пост)
-        news_embed = discord.Embed(
-            title="EXPLOSIVE RUST · x10 000 000 BATTLEFIELD",
-            description=(
-                "Добро пожаловать на официальный Discord-сервер **EXPLOSIVE RUST**!\n\n"
-                f"**Подключение в консоли F1:**\n```{server_connect}```\n"
-                f"• Бесплатный 4-местный `/mymini` и `✓` у ника → {ch_verify.mention}\n"
-                f"• Все 10 привилегий `SPARK → NUKE` → {ch_ranks.mention}\n"
-                f"• Живой онлайн и статус сервера → {ch_status.mention}\n"
-                f"• Поддержка, жалобы и заявки в Staff → {ch_support.mention}\n"
-                f"• Партнёрка для ютуберов/тиктокеров → {ch_become_creator.mention}"
-            ),
-            color=COLOR_CRIMSON,
-        )
-        await _ensure_panel_message(ch_news, "msg_news_welcome", news_embed, logo_path=logo_path)
-
-        # 3. Верификация
-        if verify_view_factory:
-            verify_embed = discord.Embed(
-                title="Верификация аккаунта · Бесплатный /mymini + ✓",
-                description=(
-                    "Привяжите игровой аккаунт Rust к Discord, чтобы получить зелёную галочку `✓` возле ника в чате "
-                    "и бесплатный **4-местный супер-коптер `/mymini`**.\n\n"
-                    "**Как привязать:**\n"
-                    f"1. Зайдите на сервер: `{server_connect}`\n"
-                    "2. Введите `/verify` или откройте `/menu` → `Награды` и скопируйте код `EXP-XXXXXX`\n"
-                    "3. Нажмите кнопку ниже и вставьте код (или напишите `!verify EXP-XXXXXX`)"
-                ),
-                color=COLOR_CRIMSON,
-            )
-            await _ensure_panel_message(
-                ch_verify, "msg_verify_panel", verify_embed, view=verify_view_factory(), logo_path=logo_path
-            )
-
-        # 4. Привилегии
-        if ranks_view_factory:
-            ranks_embed = discord.Embed(
-                title="EXPLOSIVE RUST · Привилегии сервера (SPARK → NUKE)",
-                description="Выберите ранг в выпадающем списке ниже, чтобы посмотреть все команды, лимиты, рюкзаки, киты и транспорт.",
-                color=COLOR_CRIMSON,
-            )
-            for idx, r in enumerate(RANKS, start=1):
-                ranks_embed.add_field(name=f"{idx:02d}. {r['name']} — {r['price']}", value=r["summary"], inline=True)
-            await _ensure_panel_message(
-                ch_ranks, "msg_ranks_panel", ranks_embed, view=ranks_view_factory(), logo_path=logo_path
-            )
-
-        # 5. Автообновляемый статус сервера
-        info = await bot.rcon.get_server_info()
-        status_embed = bot.build_status_embed(info)
-        status_msg = await _ensure_panel_message(ch_status, "status_message_id", status_embed)
-        set_state("status_channel_id", ch_status.id)
-        set_state("status_message_id", status_msg.id)
-
-        # 6. Поддержка и тикеты (REPORTS -> поддержка)
-        support_embed = discord.Embed(
-            title="Поддержка · Жалобы · Заявки в Staff",
-            description=(
-                "Выберите нужную кнопку ниже — бот создаст **приватный тикет**, который видят только вы и модерация:\n\n"
-                "• **Жалоба на игрока** — читы, багоюз, нарушения правил\n"
-                "• **Вопрос / Баг** — технические проблемы на сервере\n"
-                "• **Покупка / Донат** — вопросы по привилегиям и магазину\n"
-                "• **Заявка в Staff** — анкета на должность модератора"
-            ),
-            color=COLOR_CRIMSON,
-        )
-        support_embed.set_footer(text="Все закрытые тикеты автоматически сохраняются с транскриптом")
-        await _ensure_panel_message(
-            ch_support, "msg_support_panel", support_embed, view=SupportTicketPanelView(), logo_path=logo_path
+        # Автопубликация ВСЕХ 11 панелей
+        panels_info = await deploy_all_panels(
+            bot,
+            guild,
+            verify_view_factory=verify_view_factory,
+            ranks_view_factory=ranks_view_factory,
+            logo_path=logo_path,
+            server_connect=server_connect,
+            store_url=store_url,
         )
 
-        # 7. Стать креатором
-        creator_embed = discord.Embed(
-            title="Стать Creator (YouTube / TikTok / Twitch)",
-            description=(
-                "Снимаете ролики, шортсы или стримы по Rust? Получите роль **Creator**, бесплатную привилегию на сервере и выплаты за просмотры!\n\n"
-                "Нажмите кнопку ниже и заполните короткую анкету — заявка сразу попадёт к High Staff."
-            ),
-            color=COLOR_CRIMSON,
-        )
-        await _ensure_panel_message(
-            ch_become_creator, "msg_creator_panel", creator_embed, view=CreatorApplyPanelView(), logo_path=logo_path
-        )
-
-        # 8. Заявка на выплату (для роли Creator)
-        payout_embed = discord.Embed(
-            title="Заявка на выплату · Creator Program",
-            description=(
-                "Опубликовали ролик или провели стрим по **EXPLOSIVE RUST**?\n"
-                "Нажмите кнопку ниже, укажите ссылку, просмотры и реквизиты — High Staff проверит и отметит выплату."
-            ),
-            color=COLOR_GREEN,
-        )
-        await _ensure_panel_message(ch_payout_req, "msg_payout_panel", payout_embed, view=PayoutApplyPanelView())
-
-        # 9. Панель бота (High Staff -> панель-бота)
-        panel_embed = discord.Embed(
-            title="Панель управления EXPLOSIVE RUST Bot",
-            description=(
-                "Быстрое управление игровым сервером и Discord прямо из этого канала (доступно только **High Staff / Owner**):\n"
-                "• Просмотр статуса и списка игроков онлайн\n"
-                "• Отправка объявлений `/say`, выдача рангов `/grant`, произвольный RCON\n"
-                "• Обновление списка `состав-модерации`\n\n"
-                f"**Активные лог-каналы:** {ch_admin_logs.mention} · {ch_staff_logger.mention} · {ch_reports.mention}"
-            ),
-            color=COLOR_CRIMSON,
-        )
-        await _ensure_panel_message(ch_bot_panel, "msg_bot_panel", panel_embed, view=BotControlPanelView())
-
-        # 10. Панель рестарта (High Staff -> рестарт)
-        restart_embed = discord.Embed(
-            title="Управление рестартом Rust-сервера",
-            description=(
-                "Используйте кнопки ниже для безопасного сохранения мира и перезапуска сервера через WebRCON.\n"
-                "Каждое нажатие автоматически фиксируется в `admin-logs` и `логгер-админов`."
-            ),
-            color=COLOR_CRIMSON,
-        )
-        await _ensure_panel_message(ch_restart, "msg_restart_panel", restart_embed, view=RestartPanelView())
-
-        # 11. Автообновляемый состав модерации (Staff -> состав-модерации)
-        await update_staff_roster(bot, guild)
-
-        # 12. Удаление старых каналов (если запрошен wipe_existing=True)
+        # Удаление старых каналов (если запрошен wipe_existing=True)
         deleted_count = 0
         deferred_delete_channel: Optional[discord.abc.GuildChannel] = None
         if wipe_existing:
@@ -665,7 +724,7 @@ async def build_full_server(
                     deferred_delete_channel = old_ch
                     continue
                 try:
-                    await old_ch.delete(reason="EXPLOSIVE RUST /setup_server wipe_existing")
+                    await old_ch.delete(reason="EXPLOSIVE RUST /setup wipe")
                     deleted_count += 1
                     await asyncio.sleep(0.2)
                 except discord.HTTPException:
@@ -673,11 +732,10 @@ async def build_full_server(
 
         set_state("primary_guild_id", guild.id)
 
-        # Первый тестовый лог, чтобы сразу было видно что логи работают
         await send_admin_log(
             bot,
-            "Сервер собран и все системы активированы",
-            f"Сервер **{guild.name}** успешно настроен командой `/setup_server`. Аудит Discord, тикеты, заявки и WebRCON-логгер работают.",
+            "Сервер собран и все панели установлены",
+            f"Сервер **{guild.name}** настроен командой `/setup`. Установлено панелей: **{panels_info['count']}**.",
             color=COLOR_GREEN,
             footer=f"UTC {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S')}",
         )
@@ -685,6 +743,7 @@ async def build_full_server(
             "categories": 6,
             "channels": len(created_ids) - 6,
             "roles": 5 + rank_roles_count,
+            "panels": panels_info["count"],
             "deleted": deleted_count,
             "panel_channel": ch_bot_panel,
             "admin_logs": ch_admin_logs,

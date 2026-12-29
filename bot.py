@@ -2,7 +2,7 @@
 """
 EXPLOSIVE RUST — Официальный Discord-бот сервера.
 Функции:
-- Автосборка всего Discord-сервера одной командой /setup_server (категории, каналы, роли, права, панели)
+- Автосборка всего Discord-сервера одной командой /setup (категории, каналы, роли, права, панели)
 - Полный аудит Discord (входы/выходы, удаления/правки сообщений, войсы, роли, кики/баны/муты -> 🛡・admin-logs)
 - Логгер действий администрации в Rust и Discord (-> 📜・логгер-админов)
 - Тикет-система (📩・поддержка) с автосохранением транскриптов
@@ -38,7 +38,7 @@ from audit_logs import (
 from database import get_int_state, get_state, save_verified_user, set_state
 from ranks_data import RANKS
 from rcon_client import AsyncRustRcon
-from server_builder import build_full_server
+from server_builder import build_full_server, deploy_all_panels
 from systems import (
     ApplicationDecisionView,
     BotControlPanelView,
@@ -483,7 +483,7 @@ async def before_status_loop() -> None:
     await bot.wait_until_ready()
 
 
-# === Классические префикс-команды (!verify, !sync, !setup_server) ===
+# === Классические префикс-команды (!verify, !sync, !setup) ===
 @bot.command(name="verify")
 async def prefix_verify(ctx: commands.Context, code: str = "") -> None:
     ok, msg = await process_verify_code(ctx.author, ctx.guild, code)
@@ -504,16 +504,31 @@ async def prefix_sync(ctx: commands.Context) -> None:
     await ctx.reply(f"Синхронизировано **{len(synced)}** slash-команд для этого сервера. Перезапустите меню `/` в Discord.")
 
 
-@bot.command(name="setup_server")
-async def prefix_setup_server(ctx: commands.Context, mode: str = "") -> None:
+@bot.command(name="setup")
+async def prefix_setup(ctx: commands.Context, mode: str = "full") -> None:
     if not ctx.guild or not is_admin_member(ctx.author):
         return
+    m = mode.strip().lower()
+    if m == "panels":
+        status_msg = await ctx.reply("Устанавливаю/обновляю все 11 панелей...")
+        res = await deploy_all_panels(
+            bot,
+            ctx.guild,
+            verify_view_factory=VerifyPanelView,
+            ranks_view_factory=RankCatalogView,
+            logo_path=LOGO_PATH,
+            server_connect=SERVER_CONNECT,
+            store_url=STORE_URL,
+        )
+        await status_msg.edit(content=f"Готово! Установлено/обновлено панелей: **{res['count']}** ({', '.join(res['panels'])}).")
+        return
+
     perms = ctx.guild.me.guild_permissions
     if not (perms.administrator or (perms.manage_channels and perms.manage_roles)):
         await ctx.reply("Выдайте роли бота права **Администратор** и поднимите её выше остальных ролей!")
         return
-    wipe = mode.strip().lower() in {"wipe", "clean", "clear", "true", "1"}
-    status_msg = await ctx.reply("Собираю сервер EXPLOSIVE RUST (категории, каналы, роли, панели, логи)...")
+    wipe = m in {"wipe", "clean", "clear", "true", "1"}
+    status_msg = await ctx.reply("Собираю сервер и ставлю все 11 панелей...")
     result = await build_full_server(
         bot,
         ctx.guild,
@@ -529,7 +544,7 @@ async def prefix_setup_server(ctx: commands.Context, mode: str = "") -> None:
     try:
         await status_msg.edit(
             content=(
-                f"Готово! Создано категорий: **{result['categories']}**, каналов: **{result['channels']}**, ролей: **{result['roles']}**.\n"
+                f"Готово! Категорий: **{result['categories']}**, каналов: **{result['channels']}**, ролей: **{result['roles']}**, панелей: **{result['panels']}**.\n"
                 f"Панель бота: {result['panel_channel'].mention} | Логи: {result['admin_logs'].mention} и {result['staff_logger'].mention}"
             )
         )
@@ -539,7 +554,7 @@ async def prefix_setup_server(ctx: commands.Context, mode: str = "") -> None:
     if deferred_ch:
         await asyncio.sleep(3)
         try:
-            await deferred_ch.delete(reason="EXPLOSIVE RUST !setup_server wipe")
+            await deferred_ch.delete(reason="EXPLOSIVE RUST !setup wipe")
         except discord.HTTPException:
             pass
 
@@ -565,34 +580,62 @@ def staff_only():
     return app_commands.check(predicate)
 
 
-# === АВТОСБОРКА СЕРВЕРА ОДНОЙ КОМАНДОЙ ===
+# === ЕДИНАЯ КОМАНДА /setup (собирает сервер И ставит все 11 панелей за 1 клик) ===
 @bot.tree.command(
-    name="setup_server",
-    description="[Админ] Автоматически собрать весь Discord-сервер (категории, каналы, роли, панели, логи)",
+    name="setup",
+    description="[Админ] Одна команда: собрать весь сервер и установить/обновить ВСЕ 11 панелей и логи",
 )
 @app_commands.describe(
-    wipe_existing="Удалить старые/стандартные каналы сервера? (по умолчанию Нет)",
-    create_rank_roles="Создать Discord-роли для всех 10 донат-рангов SPARK..NUKE? (по умолчанию Да)",
+    mode="Что сделать (по умолчанию: собрать сервер + все панели)",
+    create_rank_roles="Создать Discord-роли для 10 донат-рангов SPARK..NUKE? (по умолчанию Да)",
+)
+@app_commands.choices(
+    mode=[
+        app_commands.Choice(name="Собрать сервер + все 11 панелей (не удаляя старое)", value="full"),
+        app_commands.Choice(name="С нуля: очистить старые каналы + собрать сервер и все панели", value="wipe"),
+        app_commands.Choice(name="Только установить / обновить все 11 панелей", value="panels"),
+    ]
 )
 @admin_only()
-async def slash_setup_server(
+async def slash_setup(
     interaction: discord.Interaction,
-    wipe_existing: bool = False,
+    mode: Optional[app_commands.Choice[str]] = None,
     create_rank_roles: bool = True,
 ) -> None:
     if not interaction.guild:
         await interaction.response.send_message("Команда работает только на сервере.", ephemeral=True)
         return
 
+    chosen = mode.value if mode else "full"
+    await interaction.response.defer(ephemeral=True)
+
+    if chosen == "panels":
+        res = await deploy_all_panels(
+            bot,
+            interaction.guild,
+            verify_view_factory=VerifyPanelView,
+            ranks_view_factory=RankCatalogView,
+            logo_path=LOGO_PATH,
+            server_connect=SERVER_CONNECT,
+            store_url=STORE_URL,
+        )
+        embed = discord.Embed(
+            title=f"Все панели обновлены ({res['count']})",
+            description="\n".join(f"• {name}" for name in res["panels"]) or "Каналы не найдены — сначала выполните `/setup`.",
+            color=COLOR_GREEN if res["count"] else COLOR_CRIMSON,
+        )
+        await interaction.followup.send(embed=embed, ephemeral=True)
+        return
+
     perms = interaction.guild.me.guild_permissions
     if not (perms.administrator or (perms.manage_channels and perms.manage_roles)):
-        await interaction.response.send_message(
+        await interaction.followup.send(
             "У бота не хватает прав! Выдайте роли бота права **Администратор** (и поднимите её выше остальных ролей).",
             ephemeral=True,
         )
         return
 
-    await interaction.response.defer(ephemeral=True)
+    wipe_existing = chosen == "wipe"
     result = await build_full_server(
         bot,
         interaction.guild,
@@ -607,17 +650,17 @@ async def slash_setup_server(
     )
 
     embed = discord.Embed(
-        title="Discord-сервер EXPLOSIVE RUST полностью собран!",
+        title="EXPLOSIVE RUST · Сервер и все панели готовы!",
         description=(
             f"• Категорий: **{result['categories']}**\n"
-            f"• Каналов (текстовые + голосовые): **{result['channels']}**\n"
-            f"• Ролей настроено: **{result['roles']}**\n"
+            f"• Каналов (текст + войс): **{result['channels']}**\n"
+            f"• Ролей: **{result['roles']}**\n"
+            f"• Панелей установлено: **{result['panels']}** (правила, новости, верификация, привилегии, статус, тикеты, creator, выплаты, панель бота, рестарт, состав Staff)\n"
             + (f"• Старых каналов удалено: **{result['deleted']}**\n" if wipe_existing else "")
-            + "\n**Что уже подключено и работает прямо сейчас:**\n"
-            f"• Панель управления ботом → {result['panel_channel'].mention}\n"
-            f"• Аудит Discord и транскрипты тикетов → {result['admin_logs'].mention}\n"
-            f"• Логгер админов (Rust + Discord) → {result['staff_logger'].mention}\n"
-            "• Тикеты (`поддержка`), заявки Creator/Выплаты/Staff, живой статус, верификация `/mymini` и состав модерации."
+            + "\n**Логи и управление уже активны:**\n"
+            f"• Панель бота → {result['panel_channel'].mention}\n"
+            f"• Аудит Discord → {result['admin_logs'].mention}\n"
+            f"• Логгер админов → {result['staff_logger'].mention}"
         ),
         color=COLOR_GREEN,
     )
@@ -627,7 +670,7 @@ async def slash_setup_server(
     if deferred_ch:
         await asyncio.sleep(3)
         try:
-            await deferred_ch.delete(reason="EXPLOSIVE RUST /setup_server wipe_existing")
+            await deferred_ch.delete(reason="EXPLOSIVE RUST /setup wipe")
         except discord.HTTPException:
             pass
 
@@ -676,7 +719,7 @@ async def slash_report(interaction: discord.Interaction, target: str, reason: st
     ch = get_configured_channel(bot, "ch_reports", REPORTS_CHANNEL_ID)
     if not ch:
         await interaction.response.send_message(
-            "Канал репортов не настроен. Выполните `/setup_server` или укажите `REPORTS_CHANNEL_ID` в `.env`.",
+            "Канал репортов не настроен. Выполните `/setup` или укажите `REPORTS_CHANNEL_ID` в `.env`.",
             ephemeral=True,
         )
         return
@@ -716,70 +759,7 @@ async def slash_ticket_remove(interaction: discord.Interaction, member: discord.
     await interaction.response.send_message(f"{member.mention} убран из тикета.")
 
 
-# === Админ-команды (управление панелями, игроками, рангами и RCON) ===
-@bot.tree.command(name="setup_verify", description="[Админ] Отправить постоянную панель верификации с кнопкой")
-@admin_only()
-async def slash_setup_verify(interaction: discord.Interaction) -> None:
-    embed = discord.Embed(
-        title="Верификация аккаунта · Бесплатный /mymini + ✓",
-        description=(
-            "Привяжите игровой аккаунт Rust к Discord, чтобы получить галочку `✓` возле ника в чате и бесплатный **4-местный супер-коптер `/mymini`** "
-            "(быстрый разгон, бесконечное топливо, 2 дополнительных кресла, смена мест на `X`).\n\n"
-            "**Как привязать:**\n"
-            "1. Зайдите на сервер: `" + SERVER_CONNECT + "`\n"
-            "2. Введите `/verify` или откройте `/menu` → `Награды` и скопируйте код `EXP-XXXXXX`\n"
-            "3. Нажмите кнопку ниже и вставьте код (или напишите `!verify EXP-XXXXXX`)"
-        ),
-        color=COLOR_CRIMSON,
-    )
-    files = []
-    if LOGO_PATH.exists():
-        files.append(discord.File(str(LOGO_PATH), filename="ex_logo.png"))
-        embed.set_thumbnail(url="attachment://ex_logo.png")
-    await interaction.channel.send(embed=embed, view=VerifyPanelView(), files=files)
-    await interaction.response.send_message("Панель верификации опубликована.", ephemeral=True)
-
-
-@bot.tree.command(name="setup_ranks", description="[Админ] Опубликовать интерактивную витрину 10 привилегий")
-@admin_only()
-async def slash_setup_ranks(interaction: discord.Interaction) -> None:
-    embed = discord.Embed(
-        title="EXPLOSIVE RUST · Привилегии сервера",
-        description="Выберите ранг в выпадающем списке ниже — откроются все команды, лимиты, рюкзаки, авиаудары и транспорт.",
-        color=COLOR_CRIMSON,
-    )
-    for idx, r in enumerate(RANKS, start=1):
-        embed.add_field(name=f"{idx:02d}. {r['name']} — {r['price']}", value=r["summary"], inline=True)
-    files = []
-    if LOGO_PATH.exists():
-        files.append(discord.File(str(LOGO_PATH), filename="ex_logo.png"))
-        embed.set_thumbnail(url="attachment://ex_logo.png")
-    await interaction.channel.send(embed=embed, view=RankCatalogView(), files=files)
-    await interaction.response.send_message("Витрина привилегий опубликована.", ephemeral=True)
-
-
-@bot.tree.command(name="setup_status", description="[Админ] Опубликовать автообновляемую панель статуса сервера")
-@admin_only()
-async def slash_setup_status(interaction: discord.Interaction) -> None:
-    await interaction.response.defer(ephemeral=True)
-    info = await rcon.get_server_info()
-    msg = await interaction.channel.send(embed=build_status_embed(info))
-    set_state("status_channel_id", str(interaction.channel.id))
-    set_state("status_message_id", str(msg.id))
-    await interaction.followup.send("Автообновляемая панель статуса установлена в этом канале.", ephemeral=True)
-
-
-@bot.tree.command(name="refresh_roster", description="[Админ] Обновить список состава модерации")
-@admin_only()
-async def slash_refresh_roster(interaction: discord.Interaction) -> None:
-    if not interaction.guild:
-        return
-    await interaction.response.defer(ephemeral=True)
-    msg = await update_staff_roster(bot, interaction.guild)
-    if msg:
-        await interaction.followup.send(f"Состав модерации обновлён: {msg.jump_url}", ephemeral=True)
-    else:
-        await interaction.followup.send("Канал `состав-модерации` не найден. Выполните `/setup_server`.", ephemeral=True)
+# === Админ-команды (change-log, игроки, ранги, RCON, анонс вайпа) ===
 
 
 @bot.tree.command(name="changelog", description="[Админ] Опубликовать обновление в 🛠・change-log")

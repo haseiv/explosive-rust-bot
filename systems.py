@@ -526,7 +526,7 @@ class CreatorApplyModal(discord.ui.Modal, title="Заявка на статус 
         ch = get_configured_channel(interaction.client, "ch_media_apps", 0)
         if not ch:
             await interaction.response.send_message(
-                "Канал `заявки-на-медиа` не настроен. Админ должен выполнить `/setup_server`.", ephemeral=True
+                "Канал `заявки-на-медиа` не настроен. Админ должен выполнить `/setup`.", ephemeral=True
             )
             return
         embed = discord.Embed(
@@ -588,7 +588,7 @@ class PayoutApplyModal(discord.ui.Modal, title="Заявка на выплату
         ch = get_configured_channel(interaction.client, "ch_payout_adm", 0)
         if not ch:
             await interaction.response.send_message(
-                "Канал `adm・заявка-на-выплату` не настроен. Выполните `/setup_server`.", ephemeral=True
+                "Канал `adm・заявка-на-выплату` не настроен. Выполните `/setup`.", ephemeral=True
             )
             return
         embed = discord.Embed(
@@ -652,7 +652,7 @@ class ModeratorApplyModal(discord.ui.Modal, title="Заявка в Staff (Мод
         ch = get_configured_channel(interaction.client, "ch_mod_apps", 0)
         if not ch:
             await interaction.response.send_message(
-                "Канал `заявки-на-модера` не настроен. Выполните `/setup_server`.", ephemeral=True
+                "Канал `заявки-на-модера` не настроен. Выполните `/setup`.", ephemeral=True
             )
             return
         embed = discord.Embed(

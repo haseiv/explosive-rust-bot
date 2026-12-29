@@ -50,7 +50,7 @@ class AsyncRustRcon:
         if not self.enabled:
             log.info(
                 "WebRCON не настроен (укажите RCON_HOST и RCON_PASSWORD, когда перенесёте Rust на VPS). "
-                "Все Discord-функции (/setup_server, логи, тикеты, заявки) работают автономно."
+                "Все Discord-функции (/setup, логи, тикеты, заявки) работают автономно."
             )
             return
 
