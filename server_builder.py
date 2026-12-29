@@ -223,6 +223,11 @@ async def _ensure_voice_channel(
     return ch
 
 
+def _has_public_store(store_url: str) -> bool:
+    val = (store_url or "").strip()
+    return val.startswith(("http://", "https://")) and ("explosiverust.gamestores.app" not in val.lower())
+
+
 async def _ensure_panel_message(
     channel: discord.TextChannel,
     msg_state_key: str,
@@ -231,12 +236,41 @@ async def _ensure_panel_message(
     view: Optional[discord.ui.View] = None,
     logo_path: Optional[Path] = None,
 ) -> discord.Message:
+    target: Optional[discord.Message] = None
     saved_id = get_int_state(msg_state_key, 0)
     if saved_id:
         try:
-            old = await channel.fetch_message(saved_id)
-            await old.edit(embed=embed, view=view)
-            return old
+            target = await channel.fetch_message(saved_id)
+        except Exception:
+            target = None
+
+    # Если bot_data.db сбросилась при редеплое хостинга — ищем существующую панель бота в канале, чтобы не плодить дубли
+    if target is None and channel.guild.me:
+        try:
+            async for hist_msg in channel.history(limit=12):
+                if hist_msg.author.id == channel.guild.me.id and hist_msg.embeds:
+                    target = hist_msg
+                    break
+        except Exception:
+            target = None
+
+    if target is not None:
+        has_logo_att = any(a.filename == "ex_logo.png" for a in target.attachments)
+        try:
+            if logo_path and logo_path.exists():
+                embed.set_thumbnail(url="attachment://ex_logo.png")
+                if has_logo_att:
+                    await target.edit(embed=embed, view=view)
+                else:
+                    await target.edit(
+                        embed=embed,
+                        view=view,
+                        attachments=[discord.File(str(logo_path), filename="ex_logo.png")],
+                    )
+            else:
+                await target.edit(embed=embed, view=view)
+            set_state(msg_state_key, target.id)
+            return target
         except Exception:
             pass
 
@@ -281,7 +315,7 @@ async def deploy_all_panels(
     ranks_view_factory,
     logo_path: Optional[Path] = None,
     server_connect: str = "",
-    store_url: str = "https://explosiverust.gamestores.app",
+    store_url: str = "",
 ) -> dict:
     """Устанавливает или обновляет ВСЕ 11 панелей и инфо-карточек одной операцией."""
     ch_rules = await _find_text_channel(guild, "ch_rules", "📜・правила")
@@ -324,6 +358,7 @@ async def deploy_all_panels(
         updated.append("Правила")
 
     opened = _has_public_connect(server_connect)
+    store_ready = _has_public_store(store_url)
 
     if ch_news:
         connect_line = (
@@ -331,13 +366,18 @@ async def deploy_all_panels(
             if opened
             else "**Статус:** Сервер ещё **не открыт** — скоро запуск! IP подключения появится здесь в день открытия.\n\n"
         )
+        store_line = (
+            f"• Донат и привилегии на сайте → [Перейти на сайт]({store_url}) ({ch_ranks.mention if ch_ranks else '`привилегии`'})\n"
+            if store_ready
+            else f"• Привилегии `SPARK → NUKE` → {ch_ranks.mention if ch_ranks else '`привилегии`'} *(покупка доната будет на нашем сайте)*\n"
+        )
         news_embed = discord.Embed(
             title="EXPLOSIVE RUST · x10 000 000 BATTLEFIELD",
             description=(
                 "Добро пожаловать на официальный Discord-сервер **EXPLOSIVE RUST**!\n\n"
                 f"{connect_line}"
                 f"• Бесплатный 4-местный `/mymini` и `✓` у ника → {ch_verify.mention if ch_verify else '`верификация`'}\n"
-                f"• Все 10 привилегий `SPARK → NUKE` → {ch_ranks.mention if ch_ranks else '`привилегии`'}\n"
+                f"{store_line}"
                 f"• Статус сервера → {ch_status.mention if ch_status else '`статус`'}\n"
                 f"• Поддержка, жалобы и заявки в Staff → {ch_support.mention if ch_support else '`поддержка`'}\n"
                 f"• Партнёрка для ютуберов/тиктокеров → {ch_become_creator.mention if ch_become_creator else '`стать-креатором`'}"
@@ -371,13 +411,22 @@ async def deploy_all_panels(
         updated.append("Верификация")
 
     if ch_ranks and ranks_view_factory:
+        donate_header = (
+            f"Покупка всех привилегий — **только на нашем сайте:** [Открыть сайт]({store_url})\n"
+            if store_ready
+            else "**Покупка доната будет доступна на нашем сайте** (ссылка появится к открытию сервера; покупка через ЛС не проводится).\n"
+        )
         ranks_embed = discord.Embed(
             title="EXPLOSIVE RUST · Привилегии сервера (SPARK → NUKE)",
-            description="Выберите ранг в выпадающем списке ниже, чтобы посмотреть все команды, лимиты, рюкзаки, киты и транспорт.",
+            description=(
+                f"{donate_header}"
+                "Выберите ранг в выпадающем списке ниже, чтобы посмотреть все команды, лимиты, рюкзаки, киты и транспорт."
+            ),
             color=COLOR_CRIMSON,
         )
         for idx, r in enumerate(RANKS, start=1):
             ranks_embed.add_field(name=f"{idx:02d}. {r['name']} — {r['price']}", value=r["summary"], inline=True)
+        ranks_embed.set_footer(text="Официальный донат — только на сайте EXPLOSIVE RUST")
         await _ensure_panel_message(
             ch_ranks, "msg_ranks_panel", ranks_embed, view=ranks_view_factory(), logo_path=logo_path
         )
@@ -398,7 +447,7 @@ async def deploy_all_panels(
                 "Выберите нужную кнопку ниже — бот создаст **приватный тикет**, который видят только вы и модерация:\n\n"
                 "• **Жалоба на игрока** — читы, багоюз, нарушения правил\n"
                 "• **Вопрос / Баг** — технические проблемы на сервере\n"
-                "• **Покупка / Донат** — вопросы по привилегиям и магазину\n"
+                "• **Покупка / Донат** — вопросы по покупкам на сайте (сам донат оформляется только на сайте)\n"
                 "• **Заявка в Staff** — анкета на должность модератора"
             ),
             color=COLOR_CRIMSON,
@@ -483,7 +532,7 @@ async def build_full_server(
     ranks_view_factory=None,
     logo_path: Optional[Path] = None,
     server_connect: str = "",
-    store_url: str = "https://explosiverust.gamestores.app",
+    store_url: str = "",
 ) -> dict:
     """Создаёт/обновляет роли, все категории и каналы, права доступа и интерактивные панели."""
     bot.is_building_server = True

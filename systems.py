@@ -133,12 +133,26 @@ async def update_staff_roster(bot: commands.Bot, guild: discord.Guild) -> Option
     if not ch:
         return None
     embed = build_staff_roster_embed(guild)
+    target: Optional[discord.Message] = None
     msg_id = get_int_state("msg_staff_roster", 0)
     if msg_id:
         try:
-            msg = await ch.fetch_message(msg_id)
-            await msg.edit(embed=embed)
-            return msg
+            target = await ch.fetch_message(msg_id)
+        except Exception:
+            target = None
+    if target is None and guild.me:
+        try:
+            async for hist_msg in ch.history(limit=10):
+                if hist_msg.author.id == guild.me.id and hist_msg.embeds:
+                    target = hist_msg
+                    break
+        except Exception:
+            target = None
+    if target is not None:
+        try:
+            await target.edit(embed=embed)
+            set_state("msg_staff_roster", target.id)
+            return target
         except Exception:
             pass
     msg = await ch.send(embed=embed)

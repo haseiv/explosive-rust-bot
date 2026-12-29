@@ -72,12 +72,18 @@ RCON_PORT = int(os.getenv("RCON_PORT", "28016") or "28016")
 RCON_PASSWORD = os.getenv("RCON_PASSWORD", "").strip()
 
 SERVER_CONNECT = os.getenv("SERVER_CONNECT", "").strip()
-STORE_URL = os.getenv("STORE_URL", "https://explosiverust.gamestores.app").strip()
+STORE_URL = os.getenv("STORE_URL", "").strip()
+AUTO_REFRESH_PANELS = os.getenv("AUTO_REFRESH_PANELS", "1").strip() not in {"0", "false", "False", "no"}
 
 
 def has_public_connect(connect_str: str = "") -> bool:
     val = (connect_str or SERVER_CONNECT).strip().lower()
     return bool(val) and ("localhost" not in val) and ("127.0.0.1" not in val)
+
+
+def has_public_store(store_str: str = "") -> bool:
+    val = (store_str or STORE_URL).strip()
+    return val.startswith(("http://", "https://")) and ("explosiverust.gamestores.app" not in val.lower())
 VERIFY_ROLE_NAME = os.getenv("VERIFY_ROLE_NAME", "Verified").strip()
 ADMIN_ROLE_NAME = os.getenv("ADMIN_ROLE_NAME", "Admin").strip()
 
@@ -217,8 +223,8 @@ class RankCatalogView(discord.ui.View):
     def __init__(self):
         super().__init__(timeout=None)
         self.add_item(RankSelect())
-        if STORE_URL.startswith("http"):
-            self.add_item(discord.ui.Button(label="Открыть магазин", url=STORE_URL))
+        if has_public_store(STORE_URL):
+            self.add_item(discord.ui.Button(label="Купить на сайте", url=STORE_URL))
 
 
 class ReportActionView(discord.ui.View):
@@ -292,9 +298,10 @@ def build_rank_embed(rank: dict) -> discord.Embed:
         description="\n".join(f"• {p}" for p in rank["perks"]),
         color=COLOR_CRIMSON,
     )
+    buy_text = f"[Купить на сайте]({STORE_URL})" if has_public_store(STORE_URL) else "Будет на нашем сайте (скоро)"
     embed.add_field(name="Стоимость", value=f"**{rank['price']}**", inline=True)
-    embed.add_field(name="Покупка", value=f"[Перейти в магазин]({STORE_URL})", inline=True)
-    embed.set_footer(text="EXPLOSIVE RUST x10 000 000 · Все ранги накопительные")
+    embed.add_field(name="Покупка", value=buy_text, inline=True)
+    embed.set_footer(text="EXPLOSIVE RUST x10 000 000 · Покупка доната только на официальном сайте")
     return embed
 
 
@@ -456,6 +463,38 @@ async def on_ready() -> None:
                 log.info("Мгновенно синхронизировано %d slash-команд для сервера '%s' (%s)", len(synced), g.name, g.id)
             except Exception as exc:
                 log.warning("Не удалось синхронизировать команды для %s: %s", g.id, exc)
+
+    # После каждого обновления / перезапуска бота автоматически обновляем все панели на месте (без дублей)
+    if AUTO_REFRESH_PANELS and not getattr(bot, "_panels_auto_refreshed", False):
+        bot._panels_auto_refreshed = True
+        primary_gid = get_int_state("primary_guild_id", GUILD_ID)
+        target_guilds = [g for g in bot.guilds if not primary_gid or g.id == primary_gid] or list(bot.guilds[:3])
+        for g in target_guilds:
+            try:
+                res = await deploy_all_panels(
+                    bot,
+                    g,
+                    verify_view_factory=VerifyPanelView,
+                    ranks_view_factory=RankCatalogView,
+                    logo_path=LOGO_PATH,
+                    server_connect=SERVER_CONNECT,
+                    store_url=STORE_URL,
+                )
+                if res["count"] > 0:
+                    log.info(
+                        "Автообновление после старта: обновлено %d панелей на сервере '%s' (%s)",
+                        res["count"],
+                        g.name,
+                        ", ".join(res["panels"]),
+                    )
+                    await send_admin_log(
+                        bot,
+                        "Бот перезапущен · Панели обновлены автоматически",
+                        f"Синхронизировано панелей: **{res['count']}** ({', '.join(res['panels'])}).",
+                        color=COLOR_GREEN,
+                    )
+            except Exception as exc:
+                log.warning("Ошибка автообновления панелей на сервере %s: %s", g.id, exc)
 
 
 @bot.event
@@ -723,9 +762,14 @@ async def slash_status(interaction: discord.Interaction) -> None:
 
 @bot.tree.command(name="ranks", description="Посмотреть все 10 привилегий EXPLOSIVE RUST (SPARK -> NUKE)")
 async def slash_ranks(interaction: discord.Interaction) -> None:
+    donate_note = (
+        f"Покупка привилегий — **только на нашем сайте:** [Открыть сайт]({STORE_URL})\n"
+        if has_public_store(STORE_URL)
+        else "**Покупка доната будет доступна на нашем сайте** (ссылка появится к открытию).\n"
+    )
     embed = discord.Embed(
         title="EXPLOSIVE RUST · Привилегии (SPARK → NUKE)",
-        description="Выберите нужный ранг в меню ниже, чтобы увидеть полный список команд и бонусов.",
+        description=f"{donate_note}Выберите нужный ранг в меню ниже, чтобы увидеть полный список команд и бонусов.",
         color=COLOR_CRIMSON,
     )
     for idx, r in enumerate(RANKS, start=1):
@@ -959,7 +1003,11 @@ async def slash_wipe_announce(interaction: discord.Interaction, title: str, note
         timestamp=datetime.now(timezone.utc),
     )
     embed.add_field(name="Формат", value="x10 000 000 · Battlefield · No Limit · Лут x10 000", inline=True)
-    embed.add_field(name="Магазин", value=STORE_URL, inline=True)
+    embed.add_field(
+        name="Донат / Сайт",
+        value=f"[Открыть сайт]({STORE_URL})" if has_public_store(STORE_URL) else "На официальном сайте (скоро)",
+        inline=True,
+    )
     files = []
     if LOGO_PATH.exists():
         files.append(discord.File(str(LOGO_PATH), filename="ex_logo.png"))
