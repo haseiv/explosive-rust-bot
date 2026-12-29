@@ -12,7 +12,22 @@
 - **Верификация (`/verify`, `!verify EXP-XXXXXX`, кнопка)** — привязка Discord ↔ Steam, роль `Verified`, галочка `✓` в игре и бесплатный 4-местный `/mymini`.
 - **Живой статус (`🟢・статус`)** — автообновление онлайна, FPS и энтити каждые 30 секунд + Rich Presence.
 
-## Быстрый запуск
+## Быстрый запуск на Bothost (и любом Python-хостинге)
+
+1. В панели **Bothost** подключите GitHub-репозиторий:
+   `https://github.com/haseiv/explosive-rust-bot` (ветка `main`).
+2. **Главный файл запуска:** `bot.py` (или `main.py` — работают оба).
+3. В **Environment Variables** (или создав файл `.env` в файловом менеджере) добавьте:
+   - `DISCORD_TOKEN` — токен бота из Discord Developer Portal
+   - `GUILD_ID` — ID вашего Discord-сервера *(необязательно: бот сам синхронизирует slash-команды при старте!)*
+   - `RCON_HOST`, `RCON_PORT`, `RCON_PASSWORD` — укажете, когда Rust-сервер будет на публичном VPS *(пока не заданы, бот работает в чистом автономном режиме без ошибок в консоли)*
+   - `SERVER_CONNECT` — `client.connect IP:PORT`
+4. Нажмите **Deploy / Start** и на своём Discord-сервере выполните:
+   - `/setup_server wipe_existing:True create_rank_roles:True` *(или `!setup_server wipe`)* — соберёт сервер с нуля.
+   - `/setup_server wipe_existing:False` *(или `!setup_server`)* — дособерёт поверх текущих каналов.
+   - Если slash-команды не сразу показались — напишите `!sync`.
+
+## Быстрый запуск локально / на VPS
 
 ### 1. Клонирование и зависимости
 ```bash

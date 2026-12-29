@@ -66,7 +66,8 @@ log = logging.getLogger("explosive.bot")
 DISCORD_TOKEN = os.getenv("DISCORD_TOKEN", "").strip()
 GUILD_ID = int(os.getenv("GUILD_ID", "0") or "0")
 
-RCON_HOST = os.getenv("RCON_HOST", "127.0.0.1").strip()
+RCON_ENABLED = os.getenv("RCON_ENABLED", "1").strip() not in {"0", "false", "False", "no"}
+RCON_HOST = os.getenv("RCON_HOST", "").strip()
 RCON_PORT = int(os.getenv("RCON_PORT", "28016") or "28016")
 RCON_PASSWORD = os.getenv("RCON_PASSWORD", "").strip()
 
@@ -353,7 +354,7 @@ async def handle_rcon_log(msg_type: str, message: str) -> None:
 
 
 # === Инициализация бота и RCON ===
-rcon = AsyncRustRcon(RCON_HOST, RCON_PORT, RCON_PASSWORD, on_log_message=handle_rcon_log)
+rcon = AsyncRustRcon(RCON_HOST, RCON_PORT, RCON_PASSWORD, on_log_message=handle_rcon_log, enabled=RCON_ENABLED)
 
 intents = discord.Intents.default()
 intents.message_content = True
@@ -413,7 +414,33 @@ bot = ExplosiveBot()
 
 @bot.event
 async def on_ready() -> None:
-    log.info("Бот запущен как %s (ID: %s) | RCON %s:%s", bot.user, bot.user.id if bot.user else 0, RCON_HOST, RCON_PORT)
+    log.info(
+        "Бот запущен как %s (ID: %s) | Серверов: %d | RCON: %s",
+        bot.user,
+        bot.user.id if bot.user else 0,
+        len(bot.guilds),
+        f"{RCON_HOST}:{RCON_PORT}" if rcon.enabled else "выкл (автономный режим)",
+    )
+    # Если GUILD_ID не задан в панели хостинга — мгновенно синкаем slash-команды для серверов бота
+    if not GUILD_ID and not getattr(bot, "_guilds_synced", False):
+        bot._guilds_synced = True
+        for g in bot.guilds[:5]:
+            try:
+                bot.tree.copy_global_to(guild=g)
+                synced = await bot.tree.sync(guild=g)
+                log.info("Мгновенно синхронизировано %d slash-команд для сервера '%s' (%s)", len(synced), g.name, g.id)
+            except Exception as exc:
+                log.warning("Не удалось синхронизировать команды для %s: %s", g.id, exc)
+
+
+@bot.event
+async def on_guild_join(guild: discord.Guild) -> None:
+    try:
+        bot.tree.copy_global_to(guild=guild)
+        synced = await bot.tree.sync(guild=guild)
+        log.info("Бот добавлен на '%s' (%s), синхронизировано %d slash-команд.", guild.name, guild.id, len(synced))
+    except Exception as exc:
+        log.warning("Ошибка синка команд при входе на сервер %s: %s", guild.id, exc)
 
 
 # === Фоновый цикл обновления статуса и онлайн-панели ===
@@ -428,6 +455,11 @@ async def status_loop() -> None:
             name=f"EXPLOSIVE x10M · {players}/{max_p}",
         )
         await bot.change_presence(status=discord.Status.online, activity=activity)
+    elif not rcon.enabled:
+        await bot.change_presence(
+            status=discord.Status.online,
+            activity=discord.Activity(type=discord.ActivityType.watching, name="EXPLOSIVE RUST · x10 000 000"),
+        )
     else:
         await bot.change_presence(
             status=discord.Status.dnd,
@@ -451,7 +483,7 @@ async def before_status_loop() -> None:
     await bot.wait_until_ready()
 
 
-# === Классическая команда !verify ===
+# === Классические префикс-команды (!verify, !sync, !setup_server) ===
 @bot.command(name="verify")
 async def prefix_verify(ctx: commands.Context, code: str = "") -> None:
     ok, msg = await process_verify_code(ctx.author, ctx.guild, code)
@@ -461,6 +493,55 @@ async def prefix_verify(ctx: commands.Context, code: str = "") -> None:
         color=COLOR_GREEN if ok else COLOR_CRIMSON,
     )
     await ctx.reply(embed=embed)
+
+
+@bot.command(name="sync")
+async def prefix_sync(ctx: commands.Context) -> None:
+    if not ctx.guild or not is_admin_member(ctx.author):
+        return
+    bot.tree.copy_global_to(guild=ctx.guild)
+    synced = await bot.tree.sync(guild=ctx.guild)
+    await ctx.reply(f"Синхронизировано **{len(synced)}** slash-команд для этого сервера. Перезапустите меню `/` в Discord.")
+
+
+@bot.command(name="setup_server")
+async def prefix_setup_server(ctx: commands.Context, mode: str = "") -> None:
+    if not ctx.guild or not is_admin_member(ctx.author):
+        return
+    perms = ctx.guild.me.guild_permissions
+    if not (perms.administrator or (perms.manage_channels and perms.manage_roles)):
+        await ctx.reply("Выдайте роли бота права **Администратор** и поднимите её выше остальных ролей!")
+        return
+    wipe = mode.strip().lower() in {"wipe", "clean", "clear", "true", "1"}
+    status_msg = await ctx.reply("Собираю сервер EXPLOSIVE RUST (категории, каналы, роли, панели, логи)...")
+    result = await build_full_server(
+        bot,
+        ctx.guild,
+        wipe_existing=wipe,
+        create_rank_roles=True,
+        keep_channel_id=ctx.channel.id,
+        verify_view_factory=VerifyPanelView,
+        ranks_view_factory=RankCatalogView,
+        logo_path=LOGO_PATH,
+        server_connect=SERVER_CONNECT,
+        store_url=STORE_URL,
+    )
+    try:
+        await status_msg.edit(
+            content=(
+                f"Готово! Создано категорий: **{result['categories']}**, каналов: **{result['channels']}**, ролей: **{result['roles']}**.\n"
+                f"Панель бота: {result['panel_channel'].mention} | Логи: {result['admin_logs'].mention} и {result['staff_logger'].mention}"
+            )
+        )
+    except Exception:
+        pass
+    deferred_ch = result.get("deferred_delete_channel")
+    if deferred_ch:
+        await asyncio.sleep(3)
+        try:
+            await deferred_ch.delete(reason="EXPLOSIVE RUST !setup_server wipe")
+        except discord.HTTPException:
+            pass
 
 
 # === Проверки прав для slash-команд ===
@@ -877,8 +958,23 @@ async def slash_wipe_announce(interaction: discord.Interaction, title: str, note
     await interaction.response.send_message(f"Анонс вайпа опубликован в {ch.mention}.", ephemeral=True)
 
 
-if __name__ == "__main__":
+def main() -> None:
     if not DISCORD_TOKEN:
-        log.error("Заполните DISCORD_TOKEN в файле %s!", BASE_DIR / ".env")
+        log.error(
+            "Не задан DISCORD_TOKEN! Укажите его в переменных окружения Bothost (Environment Variables) "
+            "или в файле %s.",
+            BASE_DIR / ".env",
+        )
         raise SystemExit(1)
-    bot.run(DISCORD_TOKEN)
+    try:
+        bot.run(DISCORD_TOKEN)
+    except discord.errors.PrivilegedIntentsRequired:
+        log.error(
+            "В Discord Developer Portal -> Bot включите тумблеры SERVER MEMBERS INTENT и MESSAGE CONTENT INTENT "
+            "(и нажмите Save Changes), затем перезапустите бота."
+        )
+        raise SystemExit(1)
+
+
+if __name__ == "__main__":
+    main()

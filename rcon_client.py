@@ -2,9 +2,10 @@
 """
 Асинхронный WebRCON-клиент для Rust Dedicated Server (aiohttp).
 Поддерживает:
+- безопасный автономный режим (если RCON_HOST / RCON_PASSWORD не заданы — не спамит консоль);
+- экспоненциальный backoff переподключения (5с -> 15с -> 30с -> 60с) без спама в логи хостинга;
 - параллельные запросы команд с сопоставлением Identifier;
-- фоновое прослушивание логов сервера (репорты, подключения, админ-события);
-- автоматическое переподключение при перезапуске игрового сервера.
+- фоновое прослушивание логов сервера (репорты, подключения, админ-события).
 """
 
 import asyncio
@@ -24,11 +25,13 @@ class AsyncRustRcon:
         port: int,
         password: str,
         on_log_message: Optional[Callable[[str, str], Awaitable[None]]] = None,
+        enabled: bool = True,
     ):
-        self.host = host
+        self.host = host.strip()
         self.port = port
-        self.password = password
-        self.url = f"ws://{host}:{port}/{password}"
+        self.password = password.strip()
+        self.enabled = bool(enabled and self.host and self.password and self.password != "YOUR_RCON_PASSWORD")
+        self.url = f"ws://{self.host}:{self.port}/{self.password}"
         self.on_log_message = on_log_message
 
         self._session: Optional[aiohttp.ClientSession] = None
@@ -44,6 +47,13 @@ class AsyncRustRcon:
         return self._ws is not None and not self._ws.closed
 
     async def start(self) -> None:
+        if not self.enabled:
+            log.info(
+                "WebRCON не настроен (укажите RCON_HOST и RCON_PASSWORD, когда перенесёте Rust на VPS). "
+                "Все Discord-функции (/setup_server, логи, тикеты, заявки) работают автономно."
+            )
+            return
+
         self._closing = False
         if self._session is None or self._session.closed:
             self._session = aiohttp.ClientSession()
@@ -61,12 +71,17 @@ class AsyncRustRcon:
         self._connected_event.clear()
 
     async def _connection_loop(self) -> None:
+        backoff = 5.0
+        offline_logged = False
+
         while not self._closing:
             try:
                 assert self._session is not None
                 async with self._session.ws_connect(self.url, heartbeat=25.0, timeout=10.0) as ws:
                     self._ws = ws
                     self._connected_event.set()
+                    backoff = 5.0
+                    offline_logged = False
                     log.info("WebRCON подключён: %s:%s", self.host, self.port)
 
                     async for msg in ws:
@@ -77,7 +92,9 @@ class AsyncRustRcon:
             except asyncio.CancelledError:
                 break
             except Exception as exc:
-                log.warning("WebRCON переподключение через 5с (%s)", exc)
+                if not offline_logged:
+                    log.warning("WebRCON недоступен (%s:%s): %s — повторные попытки в фоне.", self.host, self.port, exc)
+                    offline_logged = True
             finally:
                 self._connected_event.clear()
                 self._ws = None
@@ -87,7 +104,8 @@ class AsyncRustRcon:
                 self._pending.clear()
 
             if not self._closing:
-                await asyncio.sleep(5.0)
+                await asyncio.sleep(backoff)
+                backoff = min(backoff * 2.0, 60.0)
 
     async def _handle_payload(self, raw: str) -> None:
         try:
@@ -112,6 +130,9 @@ class AsyncRustRcon:
                 log.exception("Ошибка обработчика логов RCON: %s", exc)
 
     async def command(self, cmd: str, timeout: float = 8.0) -> str:
+        if not self.enabled:
+            raise ConnectionError("WebRCON ещё не подключён (укажите публичный RCON_HOST и RCON_PASSWORD в переменных хостинга).")
+
         if not self.is_connected:
             try:
                 await asyncio.wait_for(self._connected_event.wait(), timeout=min(4.0, timeout))
@@ -138,6 +159,8 @@ class AsyncRustRcon:
             raise TimeoutError(f"Таймаут ответа WebRCON на команду: {cmd}")
 
     async def get_server_info(self) -> Optional[dict]:
+        if not self.enabled or not self.is_connected:
+            return None
         try:
             raw = await self.command("serverinfo", timeout=5.0)
             return json.loads(raw)
@@ -145,6 +168,8 @@ class AsyncRustRcon:
             return None
 
     async def get_players(self) -> list:
+        if not self.enabled or not self.is_connected:
+            return []
         try:
             raw = await self.command("playerlist", timeout=5.0)
             data = json.loads(raw)
