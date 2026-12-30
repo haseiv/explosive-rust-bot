@@ -7,7 +7,7 @@ EXPLOSIVE RUST — Официальный Discord-бот сервера.
 - Логгер действий администрации в Rust и Discord (-> 📜・логгер-админов)
 - Тикет-система (📩・поддержка) с автосохранением транскриптов
 - Заявки Creator / Выплаты / Модератор с кнопками Одобрить (автовыдача ролей) / Отклонить
-- Верификация игроков (/verify, !verify EXP-XXXXXX, кнопка) -> роль Verified, ✓ у ника и 4-местный /mymini
+- Верификация игроков (/verify, !verify EXP-XXXXXX, кнопка) -> роль Verified, ✓ у ника, 4-местный /mymini и авто-турели /tl
 - Живой статус сервера (/status + автообновление 30с), витрина 10 рангов, RCON-панель и панель рестарта
 """
 
@@ -118,7 +118,7 @@ async def process_verify_code(
     raw_code: str,
 ) -> tuple[bool, str]:
     if not rcon.enabled:
-        return False, "Сервер ещё **не открыт** — привязка аккаунта и выдача `/mymini` заработают сразу после открытия!"
+        return False, "Сервер ещё **не открыт** — привязка аккаунта и выдача `/mymini` + `/tl` заработают сразу после открытия!"
 
     code = raw_code.strip().upper().replace("!VERIFY", "").replace("/VERIFY", "").strip()
     if not re.fullmatch(r"EXP-\d{6}", code):
@@ -154,8 +154,8 @@ async def process_verify_code(
         )
         return (
             True,
-            f"Аккаунт успешно привязан! В игре открыта галочка `✓` у ника и бесплатный **4-местный супер-коптер `/mymini`** "
-            f"(бесконечное топливо, быстрый разгон, смена мест на `X`).{role_note}",
+            f"Аккаунт успешно привязан! В игре открыты бесплатно: галочка `✓` у ника, **4-местный супер-коптер `/mymini`** "
+            f"и **автозарядка турелей `/tl`** (M249 + 10 000 5.56, SAM Site, гантрапы).{role_note}",
         )
 
     return False, resp or "Код не найден или устарел. Откройте `/verify` в игре и попробуйте снова."
@@ -187,7 +187,7 @@ class VerifyPanelView(discord.ui.View):
         super().__init__(timeout=None)
 
     @discord.ui.button(
-        label="Привязать аккаунт (/mymini)",
+        label="Привязать аккаунт (/mymini + /tl)",
         style=discord.ButtonStyle.danger,
         custom_id="explosive:verify_button",
     )
@@ -740,7 +740,7 @@ async def slash_setup(
 
 
 # === Пользовательские slash-команды ===
-@bot.tree.command(name="verify", description="Привязать аккаунт Rust и получить бесплатный 4-местный /mymini")
+@bot.tree.command(name="verify", description="Привязать Rust и бесплатно получить /mymini, авто-турели /tl и ✓")
 @app_commands.describe(code="Код из игры (например EXP-123456)")
 async def slash_verify(interaction: discord.Interaction, code: str) -> None:
     await interaction.response.defer(ephemeral=True)
@@ -877,7 +877,7 @@ async def slash_players(interaction: discord.Interaction) -> None:
 )
 @app_commands.choices(
     group=[app_commands.Choice(name=r["name"], value=r["id"]) for r in RANKS]
-    + [app_commands.Choice(name="VERIFIED (/mymini)", value="verified")]
+    + [app_commands.Choice(name="VERIFIED (/mymini + /tl)", value="verified")]
 )
 @admin_only()
 async def slash_grant(
@@ -923,7 +923,7 @@ async def slash_grant(
 @app_commands.describe(steamid="SteamID64 игрока", group="Группа прав", member="Discord-участник (необязательно)")
 @app_commands.choices(
     group=[app_commands.Choice(name=r["name"], value=r["id"]) for r in RANKS]
-    + [app_commands.Choice(name="VERIFIED (/mymini)", value="verified")]
+    + [app_commands.Choice(name="VERIFIED (/mymini + /tl)", value="verified")]
 )
 @admin_only()
 async def slash_revoke(
